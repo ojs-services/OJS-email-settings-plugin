@@ -22,11 +22,21 @@ class MailSettingsPlugin extends GenericPlugin {
 	/** @var array Per-request cache for userHasAccess() results, keyed by "userId:contextId" */
 	private $_accessCache = array();
 
+	/** This plugin's locale keys start with this */
+	const LOCALE_PREFIX = 'plugins.generic.mailSettings.';
+
+	/** @var bool English fallback already registered in this request */
+	private static $_englishFallbackRegistered = false;
+
 	/**
 	 * @copydoc Plugin::register()
 	 */
 	public function register($category, $path, $mainContextId = null) {
 		$success = parent::register($category, $path, $mainContextId);
+		// Before the "enabled" check: the plugin list shows the name even when off.
+		if ($success) {
+			$this->_registerEnglishFallback();
+		}
 		if ($success && $this->getEnabled()) {
 			// Hook into mail send to override SMTP settings
 			HookRegistry::register('Mail::send', array($this, 'overrideMailSettings'));
@@ -38,6 +48,61 @@ class MailSettingsPlugin extends GenericPlugin {
 			HookRegistry::register('TemplateManager::display', array($this, 'addSidebarLink'));
 		}
 		return $success;
+	}
+
+	/**
+	 * English fallback for this plugin's own texts: in a language the plugin
+	 * has no file for (or a key missing from a file it has) OJS 3.3 would
+	 * show "##key##". OJS calls this hook only for a key it did not find;
+	 * the hook answers only keys with this plugin's prefix, from the English
+	 * file read directly. The file is not registered for the language, so
+	 * OJS's and other plugins' texts are never touched.
+	 */
+	private function _registerEnglishFallback() {
+		if (self::$_englishFallbackRegistered) return; // the plugin may be set up more than once in a request
+		self::$_englishFallbackRegistered = true;
+		$this->_refreshLocaleCache();
+		$englishPath = $this->getPluginPath() . '/locale/en_US/locale.po';
+		HookRegistry::register('PKPLocale::translate', function ($hookName, $args) use ($englishPath) {
+			$key = (string) $args[0];
+			$locale = (string) $args[2];
+			$value =& $args[4];
+			if ($locale === 'en_US' || strpos($key, self::LOCALE_PREFIX) !== 0) return false;
+			static $english = null;
+			if ($english === null) $english = new LocaleFile('en_US', $englishPath);
+			$text = $english->isValid() ? $english->translate($key, (array) $args[1]) : null;
+			if ($text === null) return false; // not in English either: stays ##key##
+			$value = $text;
+			return true;
+		});
+	}
+
+	/**
+	 * OJS 3.3 keeps a compiled copy of each locale file (cache/fc-locale-
+	 * <md5 of its path>.php) and rebuilds it only when the file is newer
+	 * than the copy. Files from a package carry the time the package was
+	 * built, so after an upgrade new texts could show as ##key## and changed
+	 * texts keep their old wording. A signature of this plugin's locale
+	 * files (size and time) is kept; when it changes, only their compiled
+	 * copies are removed.
+	 */
+	private function _refreshLocaleCache() {
+		$dir = $this->getPluginPath() . '/locale';
+		$files = array();
+		foreach ((array) @scandir($dir) as $locale) {
+			// The same path string OJS uses (Plugin::getLocaleFilename()), so the same cache name.
+			if ($locale !== '.' && $locale !== '..' && is_file("$dir/$locale/locale.po")) $files[] = "$dir/$locale/locale.po";
+		}
+		$signature = '';
+		foreach ($files as $file) $signature .= $file . ':' . filesize($file) . ':' . filemtime($file) . ';';
+		$signature = md5($signature);
+		import('lib.pkp.classes.cache.CacheManager');
+		$cacheDir = CacheManager::getFileCachePath();
+		$marker = $cacheDir . DIRECTORY_SEPARATOR . 'mailSettings' . DIRECTORY_SEPARATOR . 'locale-files.txt';
+		if (@file_get_contents($marker) === $signature) return;
+		foreach ($files as $file) @unlink($cacheDir . DIRECTORY_SEPARATOR . 'fc-locale-' . md5($file) . '.php');
+		if (!is_dir(dirname($marker))) @mkdir(dirname($marker), 0775, true);
+		@file_put_contents($marker, $signature);
 	}
 
 	/**
@@ -221,25 +286,72 @@ class MailSettingsPlugin extends GenericPlugin {
 			$mailer = new $phpMailerClass(true);
 
 			// Configure mail method
-			$this->_configureMailerTransport($mailer, $settings);
+			$this->_configureMailerTransport($mailer, $settings, $contextId);
 
 			// Transfer all mail data from OJS Mail object to PHPMailer
-			$this->_transferMailData($mailer, $mail, $settings);
+			$this->_transferMailData($mailer, $mail, $settings, $contextId);
 
 			// Send
 			$mailer->send();
 
-			// Increment daily mail counter
+			// Increment daily mail counter, record last-success timestamp
 			$this->_incrementMailCounter($contextId);
+			$this->updateSetting($contextId, 'lastMailSuccessAt', (string)time());
 
 			// Return true = we handled it, OJS should not send again
 			return true;
 
-		} catch (Exception $e) {
+		} catch (\Throwable $e) {
 			error_log('MailSettings Plugin send failed: ' . $e->getMessage());
+			$this->_recordMailError($contextId, $e->getMessage());
 			// Fall back to OJS default sending
 			return false;
 		}
+	}
+
+	/**
+	 * Persist the most recent send failure so the settings page can show it.
+	 *
+	 * @param $contextId int
+	 * @param $message string
+	 */
+	private function _recordMailError($contextId, $message) {
+		try {
+			$this->updateSetting($contextId, 'lastMailError', json_encode(array(
+				'message' => substr((string)$message, 0, 500),
+				'time' => time(),
+			)));
+		} catch (Exception $e) {
+			// Never let status bookkeeping break the fallback path
+			error_log('MailSettings Plugin: could not record last mail error: ' . $e->getMessage());
+		}
+	}
+
+	/**
+	 * Get last-known-good / last-failure mail status for the settings page.
+	 *
+	 * @param $contextId int
+	 * @return array with keys: lastSuccessAt (int|null), lastErrorAt (int|null), lastErrorMessage (string|null)
+	 */
+	public function getMailStatus($contextId) {
+		$lastSuccessAt = $this->getSetting($contextId, 'lastMailSuccessAt');
+		$lastError = $this->getSetting($contextId, 'lastMailError');
+		$lastErrorAt = null;
+		$lastErrorMessage = null;
+
+		if ($lastError) {
+			$decoded = json_decode($lastError, true);
+			if (is_array($decoded)) {
+				$lastErrorMessage = isset($decoded['message']) ? (string)$decoded['message'] : null;
+				$lastErrorAt = isset($decoded['time']) ? (int)$decoded['time'] : null;
+			}
+		}
+
+		return array(
+			'lastSuccessAt' => $lastSuccessAt ? (int)$lastSuccessAt : null,
+			'lastErrorAt' => $lastErrorAt,
+			'lastErrorMessage' => $lastErrorMessage,
+		);
 	}
 
 	/**
@@ -322,8 +434,13 @@ class MailSettingsPlugin extends GenericPlugin {
 	 *
 	 * @param $mailer object PHPMailer instance
 	 * @param $settings array Plugin settings
+	 * @param $contextId int Used to opportunistically migrate an older password
+	 *        encryption format to the current one, and to resolve the secret key
+	 * @throws Exception if the stored SMTP password cannot be decrypted — callers
+	 *         must not attempt to authenticate with it, so no SMTP connection is
+	 *         opened in that case (see MailSettingsDecryptException)
 	 */
-	private function _configureMailerTransport($mailer, $settings) {
+	private function _configureMailerTransport($mailer, $settings, $contextId) {
 		$mailMethod = isset($settings['mailMethod']) ? $settings['mailMethod'] : 'smtp';
 
 		if ($mailMethod === 'smtp') {
@@ -332,7 +449,17 @@ class MailSettingsPlugin extends GenericPlugin {
 			$mailer->Port = isset($settings['smtpPort']) ? (int)$settings['smtpPort'] : 587;
 			$mailer->SMTPAuth = true;
 			$mailer->Username = isset($settings['smtpUsername']) ? $settings['smtpUsername'] : '';
-			$mailer->Password = isset($settings['smtpPassword']) ? $this->decryptPassword($settings['smtpPassword']) : '';
+
+			$password = '';
+			if (!empty($settings['smtpPassword'])) {
+				$password = $this->getDecryptedPassword($contextId, $settings['smtpPassword']);
+				if ($password === null) {
+					// Never authenticate with an unreadable password — abort before
+					// any connection is attempted.
+					throw new MailSettingsDecryptException(__('plugins.generic.mailSettings.error.passwordUndecryptable'));
+				}
+			}
+			$mailer->Password = $password;
 
 			$encryption = isset($settings['smtpEncryption']) ? $settings['smtpEncryption'] : 'tls';
 			if ($encryption === 'tls') {
@@ -374,8 +501,9 @@ class MailSettingsPlugin extends GenericPlugin {
 	 * @param $mailer object PHPMailer instance
 	 * @param $mail object OJS Mail object
 	 * @param $settings array Plugin settings
+	 * @param $contextId int Journal the mail is sent for (display-name fallback)
 	 */
-	private function _transferMailData($mailer, $mail, $settings) {
+	private function _transferMailData($mailer, $mail, $settings, $contextId) {
 		// Character encoding
 		$mailer->CharSet = Config::getVar('i18n', 'client_charset', 'utf-8');
 
@@ -409,9 +537,16 @@ class MailSettingsPlugin extends GenericPlugin {
 			$displayName = $originalFromName ?: '';
 			if (!empty($settings['dmarcCompliant']) && !empty($settings['dmarcDisplayName'])) {
 				$siteName = '';
-				if (strpos($settings['dmarcDisplayName'], '%s') !== false && Config::getVar('general', 'installed')) {
-					$site = Application::get()->getRequest()->getSite();
-					if ($site) $siteName = (string)$site->getLocalizedTitle();
+				if (strpos($settings['dmarcDisplayName'], '%s') !== false) {
+					if (Config::getVar('general', 'installed')) {
+						$site = Application::get()->getRequest()->getSite();
+						if ($site) $siteName = trim((string)$site->getLocalizedTitle());
+					}
+					// Single-journal installs often leave the site title empty,
+					// which produced "Name via " — fall back to the journal name.
+					if ($siteName === '') {
+						$siteName = $this->_getJournalDisplayName($contextId);
+					}
 				}
 				$displayName = str_replace(array('%n', '%s'), array($originalFromName, $siteName), $settings['dmarcDisplayName']);
 			}
@@ -645,8 +780,9 @@ class MailSettingsPlugin extends GenericPlugin {
 			array('setting_name', '=', $settingName),
 		);
 
+		$increment = $this->_counterIncrementSql((int)$amount);
 		$affected = Capsule::table('plugin_settings')->where($where)
-			->update(array('setting_value' => Capsule::raw('setting_value + ' . (int)$amount)));
+			->update(array('setting_value' => Capsule::raw($increment)));
 		if ($affected) {
 			return false;
 		}
@@ -663,9 +799,25 @@ class MailSettingsPlugin extends GenericPlugin {
 		} catch (Exception $e) {
 			// Unique-key race: another process inserted the row first — retry the increment
 			Capsule::table('plugin_settings')->where($where)
-				->update(array('setting_value' => Capsule::raw('setting_value + ' . (int)$amount)));
+				->update(array('setting_value' => Capsule::raw($increment)));
 			return false;
 		}
+	}
+
+	/**
+	 * SQL expression adding $amount to the text column setting_value.
+	 * MySQL/MariaDB convert text to a number implicitly; PostgreSQL needs
+	 * explicit casts.
+	 *
+	 * @param $amount int
+	 * @return string
+	 */
+	private function _counterIncrementSql($amount) {
+		$amount = (int)$amount;
+		if (Capsule::connection()->getDriverName() === 'pgsql') {
+			return 'CAST(CAST(setting_value AS INTEGER) + ' . $amount . ' AS TEXT)';
+		}
+		return 'setting_value + ' . $amount;
 	}
 
 	/**
@@ -858,42 +1010,88 @@ class MailSettingsPlugin extends GenericPlugin {
 	// =========================================================================
 	// SECURITY / ENCRYPTION (public for handler access)
 	// =========================================================================
+	//
+	// Stored formats (decryptPassword() reads all of them; encryptPassword()
+	// writes only the current one, and older records are upgraded on use):
+	//   - plain text               : very old installs
+	//   - base64(iv.'::'.ct), "v2:": up to v1.4.2.0, legacy key
+	//   - "v3:" iv:tag:ciphertext  : current — AES-256-GCM with a random key
+	//                                file (see _getOrCreateFileSecretKey())
+
+	/** @var string|null Per-request cache of the file-based secret key */
+	private $_fileSecretKeyCache = null;
 
 	public function encryptPassword($password) {
-		$key = $this->_getEncryptionKey();
-		$iv = openssl_random_pseudo_bytes(openssl_cipher_iv_length('aes-256-cbc'));
-		$encrypted = openssl_encrypt($password, 'aes-256-cbc', $key, 0, $iv);
-		if ($encrypted === false) {
-			error_log('MailSettings Plugin: password encryption failed.');
-			return '';
+		$key = $this->_getOrCreateFileSecretKey();
+
+		$iv = random_bytes(12); // 96-bit nonce, the standard size for GCM
+		$tag = '';
+		$ciphertext = openssl_encrypt($password, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag, '', 16);
+		if ($ciphertext === false) {
+			error_log('MailSettings Plugin: password encryption failed (openssl_encrypt returned false).');
+			throw new Exception('MailSettings Plugin: password encryption failed.');
 		}
-		// v2 format: the IV is base64-encoded separately. The legacy format
-		// glued the raw binary IV to the ciphertext with "::", which the IV
-		// itself could randomly contain, silently corrupting decryption.
-		return 'v2:' . base64_encode($iv) . ':' . $encrypted;
+
+		return 'v3:' . base64_encode($iv) . ':' . base64_encode($tag) . ':' . base64_encode($ciphertext);
 	}
 
+	/**
+	 * Decrypt a stored password. Pure function: never writes anything, never
+	 * generates a new key. Use getDecryptedPassword() from mail-sending code
+	 * paths instead — it additionally migrates older formats forward.
+	 *
+	 * @param $encryptedPassword string
+	 * @return string|null Plaintext password, '' if nothing was stored, or
+	 *         null if the stored value exists but could not be decrypted
+	 *         (this must never be treated as if it were the real password).
+	 */
 	public function decryptPassword($encryptedPassword) {
 		if (empty($encryptedPassword)) {
 			return '';
 		}
 
-		$key = $this->_getEncryptionKey();
-
-		// Current format: v2:<base64 iv>:<base64 ciphertext>
-		if (strncmp($encryptedPassword, 'v2:', 3) === 0) {
-			$parts = explode(':', $encryptedPassword, 3);
-			if (count($parts) === 3 && ($iv = base64_decode($parts[1], true)) !== false) {
-				$decrypted = openssl_decrypt($parts[2], 'aes-256-cbc', $key, 0, $iv);
-				if ($decrypted !== false) {
-					return $decrypted;
+		// Current format: v3:<base64 iv>:<base64 tag>:<base64 ciphertext>
+		if (strncmp($encryptedPassword, 'v3:', 3) === 0) {
+			$parts = explode(':', $encryptedPassword, 4);
+			if (count($parts) === 4) {
+				$iv = base64_decode($parts[1], true);
+				$tag = base64_decode($parts[2], true);
+				$ciphertext = base64_decode($parts[3], true);
+				$key = $this->_readFileSecretKeyOrNull();
+				if ($key !== null && $iv !== false && $tag !== false && $ciphertext !== false) {
+					$decrypted = openssl_decrypt($ciphertext, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
+					if ($decrypted !== false) {
+						return $decrypted;
+					}
 				}
+				if ($key === null) {
+					error_log('MailSettings Plugin: secret key file is missing or unreadable — cannot decrypt the stored SMTP password. Re-enter it in the plugin settings.');
+				} else {
+					error_log('MailSettings Plugin: password decryption failed (v3, authentication tag mismatch). Re-enter the SMTP password in the plugin settings.');
+				}
+			} else {
+				error_log('MailSettings Plugin: malformed v3 password record.');
 			}
-			error_log('MailSettings Plugin: password decryption failed. If the database password changed, re-enter the SMTP password in the plugin settings.');
-			return '';
+			return null;
 		}
 
-		// Legacy format (<= v1.3.x): base64(rawIV . '::' . ciphertext)
+		// v2 (v1.4.0–v1.4.2): "v2:" + base64(iv) + ":" + ciphertext, legacy key
+		if (strncmp($encryptedPassword, 'v2:', 3) === 0) {
+			$parts = explode(':', $encryptedPassword, 3);
+			if (count($parts) === 3) {
+				$iv = base64_decode($parts[1], true);
+				if ($iv !== false) {
+					$decrypted = openssl_decrypt($parts[2], 'aes-256-cbc', $this->_getLegacyDbDerivedKey(), 0, $iv);
+					if ($decrypted !== false) {
+						return $decrypted;
+					}
+				}
+			}
+			error_log('MailSettings Plugin: legacy (v2) password decryption failed. Re-enter the SMTP password in the plugin settings.');
+			return null;
+		}
+
+		// Original legacy format (<= v1.3.x): base64(rawIV . '::' . ciphertext), legacy key
 		$data = base64_decode($encryptedPassword);
 		if ($data === false || strpos($data, '::') === false) {
 			// Plain-text password stored by very old versions — use as-is
@@ -901,16 +1099,146 @@ class MailSettingsPlugin extends GenericPlugin {
 		}
 
 		$parts = explode('::', $data, 2);
-		$decrypted = openssl_decrypt($parts[1], 'aes-256-cbc', $key, 0, $parts[0]);
+		$decrypted = openssl_decrypt($parts[1], 'aes-256-cbc', $this->_getLegacyDbDerivedKey(), 0, $parts[0]);
 		if ($decrypted !== false) {
 			return $decrypted;
 		}
 
 		error_log('MailSettings Plugin: legacy password decryption failed. Re-enter the SMTP password in the plugin settings.');
-		return '';
+		return null;
 	}
 
-	private function _getEncryptionKey() {
+	/**
+	 * Decrypt a stored password for actual use (sending mail), opportunistically
+	 * upgrading it to the current storage format when it isn't already.
+	 *
+	 * The upgrade is a plain re-save (no journal-specific state changes), so a
+	 * failure to migrate is logged and otherwise ignored — the caller still
+	 * gets a working plaintext password for this send, and migration is
+	 * retried on the next one.
+	 *
+	 * @param $contextId int
+	 * @param $encryptedPassword string
+	 * @return string|null Plaintext, '' if nothing was stored, or null on failure.
+	 */
+	public function getDecryptedPassword($contextId, $encryptedPassword) {
+		$plaintext = $this->decryptPassword($encryptedPassword);
+		if ($plaintext === null || $plaintext === '') {
+			return $plaintext;
+		}
+
+		if (strncmp($encryptedPassword, 'v3:', 3) !== 0) {
+			try {
+				$this->updateSetting($contextId, 'smtpPassword', $this->encryptPassword($plaintext));
+			} catch (Exception $e) {
+				error_log('MailSettings Plugin: could not migrate the stored password to the current format: ' . $e->getMessage());
+			}
+		}
+
+		return $plaintext;
+	}
+
+	/**
+	 * Check whether the stored SMTP password can currently be decrypted, for
+	 * showing a warning on the settings page. Read-only — never migrates or
+	 * writes anything (unlike getDecryptedPassword()), so it's safe to call
+	 * on every page view.
+	 *
+	 * @param $contextId int
+	 * @return bool
+	 */
+	public function passwordNeedsReentry($contextId) {
+		$encrypted = $this->getSetting($contextId, 'smtpPassword');
+		if (empty($encrypted)) {
+			return false;
+		}
+		return $this->decryptPassword($encrypted) === null;
+	}
+
+	/**
+	 * Read the file-based secret key, generating and persisting a new one if
+	 * none exists yet. Used only when writing a new encrypted password —
+	 * never call this from a decrypt path (see _readFileSecretKeyOrNull()).
+	 *
+	 * @return string Raw 32-byte key
+	 * @throws Exception if the key directory/file cannot be created or read
+	 */
+	private function _getOrCreateFileSecretKey() {
+		$key = $this->_readFileSecretKeyOrNull();
+		if ($key !== null) {
+			return $key;
+		}
+
+		$path = $this->_getSecretKeyPath();
+		if ($path === null) {
+			throw new Exception('MailSettings Plugin: could not determine a secret key path ([files] files_dir is not configured).');
+		}
+
+		if (file_exists($path)) {
+			// Existed but _readFileSecretKeyOrNull() rejected it (wrong size /
+			// unreadable) — don't silently overwrite a file that may still be
+			// needed to decrypt older records; surface a clear error instead.
+			throw new Exception('MailSettings Plugin: secret key file exists but is invalid or unreadable: ' . $path . '. Fix its permissions/content, or remove it to generate a new one (any passwords already encrypted with the old key will need to be re-entered).');
+		}
+
+		$dir = dirname($path);
+		if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+			throw new Exception('MailSettings Plugin: could not create the secret key directory: ' . $dir . '. Check that the web server can write to the OJS files directory.');
+		}
+
+		$newKey = random_bytes(32);
+		if (@file_put_contents($path, $newKey, LOCK_EX) !== 32) {
+			throw new Exception('MailSettings Plugin: could not write the secret key file: ' . $path . '. Check that the web server can write to the OJS files directory.');
+		}
+		@chmod($path, 0600);
+
+		$this->_fileSecretKeyCache = $newKey;
+		return $newKey;
+	}
+
+	/**
+	 * Read the file-based secret key without ever creating one.
+	 *
+	 * @return string|null Raw 32-byte key, or null if it doesn't exist / isn't
+	 *         readable / isn't the expected size.
+	 */
+	private function _readFileSecretKeyOrNull() {
+		if ($this->_fileSecretKeyCache !== null) {
+			return $this->_fileSecretKeyCache;
+		}
+
+		$path = $this->_getSecretKeyPath();
+		if ($path === null || !is_file($path) || !is_readable($path)) {
+			return null;
+		}
+
+		$key = @file_get_contents($path);
+		if ($key === false || strlen($key) !== 32) {
+			return null;
+		}
+
+		return $this->_fileSecretKeyCache = $key;
+	}
+
+	/**
+	 * @return string|null Absolute path to the secret key file, or null if
+	 *         the OJS files directory isn't configured.
+	 */
+	private function _getSecretKeyPath() {
+		$filesDir = Config::getVar('files', 'files_dir');
+		if (!$filesDir) {
+			return null;
+		}
+		return rtrim($filesDir, '/\\') . DIRECTORY_SEPARATOR . 'mailSettings' . DIRECTORY_SEPARATOR . 'secret.key';
+	}
+
+	/**
+	 * Legacy key used by formats up to v1.4.2.0. Only for reading older
+	 * records; never used for new encryption.
+	 *
+	 * @return string
+	 */
+	private function _getLegacyDbDerivedKey() {
 		$dbPassword = Config::getVar('database', 'password');
 		$salt = Config::getVar('general', 'installed') ? 'mailSettings_v1' : 'ms_fallback';
 		return hash('sha256', $dbPassword . $salt, true);
@@ -943,7 +1271,7 @@ class MailSettingsPlugin extends GenericPlugin {
 
 			if ($settings && $settings['configSource'] === 'custom') {
 				// Use shared transport configuration
-				$this->_configureMailerTransport($mailer, $settings);
+				$this->_configureMailerTransport($mailer, $settings, $contextId);
 
 				$mailMethod = isset($settings['mailMethod']) ? $settings['mailMethod'] : 'smtp';
 				if ($mailMethod === 'smtp') {
@@ -981,14 +1309,17 @@ class MailSettingsPlugin extends GenericPlugin {
 				}
 			}
 
-			$site = Config::getVar('general', 'installed')
-				? Application::get()->getRequest()->getSite()
-				: null;
-			$siteName = ($site && $site->getLocalizedTitle()) ? $site->getLocalizedTitle() : 'OJS';
+			// Interactive test: fail within 30s on an unreachable server instead
+			// of PHPMailer's 300s default, so the settings page gets a real
+			// error back well before its own 60s request timeout.
+			$mailer->Timeout = 30;
+
+			$siteName = $this->_getJournalDisplayName($contextId);
 			$fromEmail = ($settings && !empty($settings['envelopeSender']))
 				? $settings['envelopeSender']
 				: (($settings && !empty($settings['smtpUsername']))
 					? $settings['smtpUsername']
+					// tara-yoksay: H09 OJS core's own default sender, used only when config.inc.php sets none
 					: Config::getVar('email', 'default_envelope_sender', 'pkp@pkp.sfu.ca'));
 
 			$mailer->setFrom($fromEmail, $siteName . ' - Mail Test');
@@ -1012,11 +1343,17 @@ class MailSettingsPlugin extends GenericPlugin {
 				'message' => __('plugins.generic.mailSettings.test.allPassed'),
 			);
 
-		} catch (\Exception $e) {
+		} catch (\Throwable $e) {
 			$steps[] = array('status' => 'error', 'message' => $e->getMessage());
-			$suggestion = $this->_getErrorSuggestion($e->getMessage(), $settings);
-			if ($suggestion) {
-				$steps[] = array('status' => 'info', 'message' => $suggestion);
+			// A decrypt failure already produces a complete, specific message —
+			// the generic "check your username/password" suggestion would be
+			// redundant and slightly misleading (the credentials are fine; the
+			// stored copy just can't be read back).
+			if (!($e instanceof MailSettingsDecryptException)) {
+				$suggestion = $this->_getErrorSuggestion($e->getMessage(), $settings);
+				if ($suggestion) {
+					$steps[] = array('status' => 'info', 'message' => $suggestion);
+				}
 			}
 			return array(
 				'success' => false,
@@ -1024,6 +1361,39 @@ class MailSettingsPlugin extends GenericPlugin {
 				'message' => __('plugins.generic.mailSettings.test.failed'),
 			);
 		}
+	}
+
+	/**
+	 * Human-readable name for mail subjects/sender names: the journal name,
+	 * then the site title, then "OJS". The journal is loaded by ID rather than
+	 * from the request so this also works from the command line, where there
+	 * is no request context.
+	 *
+	 * @param $contextId int
+	 * @return string Never empty
+	 */
+	private function _getJournalDisplayName($contextId) {
+		$name = '';
+
+		if ($contextId && $contextId !== CONTEXT_SITE) {
+			try {
+				$context = Application::getContextDAO()->getById($contextId);
+				if ($context) {
+					$name = trim((string)$context->getLocalizedName());
+				}
+			} catch (Exception $e) {
+				error_log('MailSettings Plugin: could not load journal ' . (int)$contextId . ' for its name: ' . $e->getMessage());
+			}
+		}
+
+		if ($name === '' && Config::getVar('general', 'installed')) {
+			$site = Application::get()->getRequest()->getSite();
+			if ($site) {
+				$name = trim((string)$site->getLocalizedTitle());
+			}
+		}
+
+		return $name !== '' ? $name : 'OJS';
 	}
 
 	private function _getTestEmailBody($siteName, $settings) {
@@ -1035,7 +1405,7 @@ class MailSettingsPlugin extends GenericPlugin {
 		$html .= '<h2 style="margin:0;">&#10004; ' . __('plugins.generic.mailSettings.test.emailTitle') . '</h2>';
 		$html .= '</div>';
 		$html .= '<div style="border: 1px solid #ddd; border-top: none; padding: 20px; border-radius: 0 0 4px 4px;">';
-		$html .= '<p>' . __('plugins.generic.mailSettings.test.emailBody', array('siteName' => $siteName)) . '</p>';
+		$html .= '<p>' . __('plugins.generic.mailSettings.test.emailBody', array('siteName' => htmlspecialchars($siteName))) . '</p>';
 		$html .= '<table style="width:100%; border-collapse:collapse; margin-top:15px;">';
 		$html .= '<tr><td style="padding:8px; border-bottom:1px solid #eee; font-weight:bold;">' . __('plugins.generic.mailSettings.test.method') . '</td><td style="padding:8px; border-bottom:1px solid #eee;">' . htmlspecialchars(strtoupper($method)) . '</td></tr>';
 		$html .= '<tr><td style="padding:8px; border-bottom:1px solid #eee; font-weight:bold;">' . __('plugins.generic.mailSettings.test.server') . '</td><td style="padding:8px; border-bottom:1px solid #eee;">' . htmlspecialchars($server) . '</td></tr>';
@@ -1119,4 +1489,12 @@ class MailSettingsPlugin extends GenericPlugin {
 			),
 		);
 	}
+}
+
+/**
+ * Thrown when a stored SMTP password exists but cannot be decrypted.
+ * Callers use this to skip the generic "check your username and password"
+ * suggestion, since it doesn't apply here.
+ */
+class MailSettingsDecryptException extends Exception {
 }

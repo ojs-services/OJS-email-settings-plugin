@@ -73,6 +73,9 @@ msgstr "SMTP Server Settings"
 msgid "plugins.generic.mailSettings.smtp.server"
 msgstr "SMTP Server"
 
+msgid "plugins.generic.mailSettings.smtp.serverPlaceholder"
+msgstr "smtp.example.com"
+
 msgid "plugins.generic.mailSettings.smtp.port"
 msgstr "SMTP Port"
 
@@ -94,6 +97,9 @@ msgstr "Authentication"
 
 msgid "plugins.generic.mailSettings.smtp.username"
 msgstr "SMTP Username"
+
+msgid "plugins.generic.mailSettings.smtp.usernamePlaceholder"
+msgstr "user@example.com"
 
 msgid "plugins.generic.mailSettings.smtp.password"
 msgstr "SMTP Password"
@@ -119,6 +125,9 @@ msgstr "Advanced Settings"
 
 msgid "plugins.generic.mailSettings.advanced.envelopeSender"
 msgstr "Default Envelope Sender"
+
+msgid "plugins.generic.mailSettings.advanced.envelopeSenderPlaceholder"
+msgstr "noreply@example.com"
 
 msgid "plugins.generic.mailSettings.advanced.envelopeSenderDesc"
 msgstr "The bounce address for undelivered emails. Usually the same as your SMTP username."
@@ -156,6 +165,9 @@ msgstr "Send a test email to verify your mail settings are working correctly. Ma
 
 msgid "plugins.generic.mailSettings.test.emailLabel"
 msgstr "Recipient Email Address"
+
+msgid "plugins.generic.mailSettings.test.emailPlaceholder"
+msgstr "test@example.com"
 
 msgid "plugins.generic.mailSettings.test.send"
 msgstr "Send Test Email"
@@ -254,6 +266,27 @@ msgstr "Error: Could not parse server response."
 
 msgid "plugins.generic.mailSettings.error.accessLockout"
 msgstr "You cannot remove your own access: at least one of the selected groups must be a group you belong to."
+
+msgid "plugins.generic.mailSettings.error.passwordUndecryptable"
+msgstr "The stored SMTP password can no longer be read. Please re-enter it below and save."
+
+msgid "plugins.generic.mailSettings.error.network"
+msgstr "Network error: the server could not be reached. Please try again."
+
+msgid "plugins.generic.mailSettings.error.timeout"
+msgstr "The server did not respond in time. Please try again."
+
+msgid "plugins.generic.mailSettings.error.pageOutdated"
+msgstr "This page is out of date. Please reload it (Ctrl+F5) and try again."
+
+msgid "plugins.generic.mailSettings.error.secretKeyUnavailable"
+msgstr "Could not securely store the SMTP password on the server (the secret key file is unavailable). Check that the OJS files directory is writable, then try again."
+
+msgid "plugins.generic.mailSettings.status.lastSuccess"
+msgstr "Last successful send: {$time}"
+
+msgid "plugins.generic.mailSettings.status.lastError"
+msgstr "Last error ({$time}): {$message}"
 
 msgid "plugins.generic.mailSettings.test.rateLimited"
 msgstr "Please wait {$seconds} seconds before sending another test email."

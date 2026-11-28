@@ -1,5 +1,7 @@
 # Email Settings Plugin for OJS
 
+**English** | [Türkçe](README_TR.md)
+
 Manage email delivery settings (SMTP, PHP mail, Sendmail) directly from the OJS admin panel — no need to edit `config.inc.php`.
 
 Built for **OJS 3.3.x** by [OJS Services](https://ojs-services.com)
@@ -27,7 +29,7 @@ Built for **OJS 3.3.x** by [OJS Services](https://ojs-services.com)
 
 ## Installation
 
-1. Download the latest release from the [Releases](https://github.com/ojs-services/OJS-email-settings-plugin/releases) page
+1. Download the latest release from the [Releases](https://github.com/ojs-services/mailSettings/releases) page
 2. Go to your OJS dashboard → **Settings** → **Website** → **Plugins** → **Upload A New Plugin**
 3. Upload the `.tar.gz` file
 4. Enable the plugin from the Generic Plugins list
@@ -63,49 +65,16 @@ The plugin hooks into the OJS mail sending process and takes full control when c
 ## Known Limitations
 
 - **Scheduled tasks / CLI (multi-journal only):** Emails triggered without an HTTP request context (e.g. review reminders sent by `runScheduledTasks.php` or the Acron plugin) carry no journal context. On a **single-journal** installation the plugin automatically falls back to that journal's custom settings, so everything works. On a **multi-journal** installation the plugin cannot know which journal a CLI-triggered email belongs to, so those emails are sent with the `config.inc.php` defaults — keep a working mail configuration there if you rely on scheduled task emails.
-- **Database password change:** The stored SMTP password is encrypted with a key derived from the OJS database password. If you change the database password, re-enter the SMTP password in the plugin settings (the plugin will log a clear message and fall back to `config.inc.php` until you do).
+- **Stored password:** If the plugin's key file in the OJS files directory is removed, the saved SMTP password can no longer be read. The settings page shows a warning; simply re-enter the password. Back up your OJS files directory as usual.
+- **Texts after reinstalling an older version:** If you downgrade and then reinstall the same newer package, clear the data cache (Administration → Clear Data Caches) if some plugin texts look outdated.
 
 ## Changelog
 
-### v1.4.2.0
-- Sidebar link is now a native OJS menu entry (added to the backend Vue menu state, like core items): plain text, no icon, standard styling and active state; the JavaScript DOM-injection approach was removed entirely
-
-### v1.4.1.0
-- Sidebar link now appears on every backend page, including other plugins' management pages (backend detection switched from a fragile page/template whitelist to OJS' own `setupBackendPage()` menu state)
-- Active sidebar link is now readable: inline color override removed so the theme's own `.app__navItem--isCurrent` rule (white on dark) applies
-
-### v1.4.0.0
-- Settings page now uses the native OJS backend layout (real navigation sidebar, header and user menu)
-- Configurable access: choose which manager-level user groups may manage mail settings (with self-lockout protection)
-- Single-journal installations: custom SMTP settings now also apply to emails sent from scheduled tasks / CLI
-- More robust password encryption format (v2, backward compatible; failures are now logged instead of silently sending garbage credentials)
-- Atomic per-day mail counters — concurrent sends no longer lose statistics (old data migrated automatically)
-- Full localization of the settings UI (no hardcoded English strings in JS/templates; localized button labels are preserved)
-- PHP 8.1 compatibility fixes (no deprecation warnings)
-- Accessibility: keyboard-operable preset cards, ARIA live regions, focus styles
-- Performance: per-request caching of access checks; sidebar script injected once per request
-- Test email rate limit no longer consumed by rejected (invalid) addresses
-
-### v1.3.0.0
-- Mail statistics (today / 7 days / 30 days) in status banner
-- Sidebar navigation link for quick access
-- Role-based access control (Journal Manager vs Journal Editor distinction)
-- Email deliverability recommendations (SPF/DKIM/DMARC)
-- UI layout improvements
-
-### v1.2.0.0
-- Per-journal custom mail settings
-- SMTP/PHP mail/Sendmail support
-- Service presets (Gmail, Yandex, Office 365)
-- Test email functionality
-- CSRF protection and encrypted password storage
-- Full hook takeover for reliable mail delivery
-- From address SMTP compatibility fix
-- English and Turkish localization
+See [CHANGELOG.md](CHANGELOG.md).
 
 ## Support
 
-- **Issues:** [GitHub Issues](https://github.com/ojs-services/OJS-email-settings-plugin/issues)
+- **Issues:** [GitHub Issues](https://github.com/ojs-services/mailSettings/issues)
 - **Consulting:** [ojs-services.com](https://ojs-services.com)
 - **Email:** info@ojs-services.com
 

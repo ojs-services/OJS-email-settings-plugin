@@ -3,8 +3,11 @@
 <version>
 	<application>mailSettings</application>
 	<type>plugins.generic</type>
-	<release>1.4.2.0</release>
-	<date>2026-07-14</date>
+	<release>1.4.8.0</release>
+	<date>2026-11-28</date>
 	<lazy-load>1</lazy-load>
 	<class>MailSettingsPlugin</class>
+	<compatibility application="ojs2">
+		<version>3.3.0.x</version>
+	</compatibility>
 </version>

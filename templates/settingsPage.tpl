@@ -44,17 +44,17 @@
 		</span>
 		{if $configSource == 'custom'}
 		<div class="ms-stats-mini">
-			<span class="ms-stat-item" title="{translate key="plugins.generic.mailSettings.stats.todayTip"}">
+			<span class="ms-stat-item" title="{translate|escape key="plugins.generic.mailSettings.stats.todayTip"}">
 				<span class="ms-stat-num">{$mailStats.today|escape}</span>
 				<span class="ms-stat-label">{translate key="plugins.generic.mailSettings.stats.today"}</span>
 			</span>
 			<span class="ms-stat-divider" aria-hidden="true">|</span>
-			<span class="ms-stat-item" title="{translate key="plugins.generic.mailSettings.stats.weekTip"}">
+			<span class="ms-stat-item" title="{translate|escape key="plugins.generic.mailSettings.stats.weekTip"}">
 				<span class="ms-stat-num">{$mailStats.week|escape}</span>
 				<span class="ms-stat-label">{translate key="plugins.generic.mailSettings.stats.week"}</span>
 			</span>
 			<span class="ms-stat-divider" aria-hidden="true">|</span>
-			<span class="ms-stat-item" title="{translate key="plugins.generic.mailSettings.stats.monthTip"}">
+			<span class="ms-stat-item" title="{translate|escape key="plugins.generic.mailSettings.stats.monthTip"}">
 				<span class="ms-stat-num">{$mailStats.month|escape}</span>
 				<span class="ms-stat-label">{translate key="plugins.generic.mailSettings.stats.month"}</span>
 			</span>
@@ -62,6 +62,30 @@
 		<div class="ms-stats-note">{translate key="plugins.generic.mailSettings.stats.note"}</div>
 		{/if}
 	</div>
+
+	{* ==================== LAST SEND STATUS ==================== *}
+	{if $configSource == 'custom' && ($mailStatus.lastSuccessAt || $mailStatus.lastErrorAt)}
+	<div class="ms-status-line">
+		{if $mailStatus.lastSuccessAt}
+			<span class="ms-status-line-item ms-status-line-ok">
+				&#10003; {translate key="plugins.generic.mailSettings.status.lastSuccess" time=$mailStatus.lastSuccessAt|date_format:$datetimeFormatShort}
+			</span>
+		{/if}
+		{if $mailStatus.lastErrorAt}
+			<span class="ms-status-line-item ms-status-line-error">
+				&#10007; {translate key="plugins.generic.mailSettings.status.lastError" time=$mailStatus.lastErrorAt|date_format:$datetimeFormatShort message=$mailStatus.lastErrorMessage|escape}
+			</span>
+		{/if}
+	</div>
+	{/if}
+
+	{* ==================== UNDECRYPTABLE PASSWORD WARNING ==================== *}
+	{if $passwordNeedsReentry}
+	<div class="ms-warning-banner" role="alert">
+		<span aria-hidden="true">&#9888;</span>
+		{translate key="plugins.generic.mailSettings.error.passwordUndecryptable"}
+	</div>
+	{/if}
 
 	<form id="mailSettingsForm" method="post" action="#">
 		{csrf}
@@ -123,7 +147,7 @@
 						{translate key="plugins.generic.mailSettings.presets.title"}
 					</div>
 					<p class="ms-card-desc">{translate key="plugins.generic.mailSettings.presets.description"}</p>
-					<div class="ms-preset-grid" role="group" aria-label="{translate key="plugins.generic.mailSettings.presets.title"}">
+					<div class="ms-preset-grid" role="group" aria-label="{translate|escape key="plugins.generic.mailSettings.presets.title"}">
 						{foreach from=$presets key=presetKey item=preset}
 						<div class="ms-preset-card mailPresetCard" data-preset="{$presetKey|escape}"
 							data-server="{$preset.server|escape}" data-port="{$preset.port|escape}" data-encryption="{$preset.encryption|escape}"
@@ -152,7 +176,7 @@
 					<div class="ms-form-grid ms-form-grid-2-1">
 						<div class="ms-form-group">
 							<label class="ms-label" for="smtpServer">{translate key="plugins.generic.mailSettings.smtp.server"}</label>
-							<input type="text" id="smtpServer" name="smtpServer" value="{$smtpServer|escape}" class="ms-input ms-input-mono" placeholder="smtp.example.com" />
+							<input type="text" id="smtpServer" name="smtpServer" value="{$smtpServer|escape}" class="ms-input ms-input-mono" placeholder="{translate|escape key="plugins.generic.mailSettings.smtp.serverPlaceholder"}" />
 						</div>
 						<div class="ms-form-group">
 							<label class="ms-label" for="smtpPort">{translate key="plugins.generic.mailSettings.smtp.port"}</label>
@@ -197,13 +221,13 @@
 					<div class="ms-form-grid ms-form-grid-2">
 						<div class="ms-form-group">
 							<label class="ms-label" for="smtpUsername">{translate key="plugins.generic.mailSettings.smtp.username"}</label>
-							<input type="text" id="smtpUsername" name="smtpUsername" value="{$smtpUsername|escape}" class="ms-input ms-input-mono" placeholder="user@example.com" />
+							<input type="text" id="smtpUsername" name="smtpUsername" value="{$smtpUsername|escape}" class="ms-input ms-input-mono" placeholder="{translate|escape key="plugins.generic.mailSettings.smtp.usernamePlaceholder"}" />
 						</div>
 						<div class="ms-form-group">
 							<label class="ms-label" for="smtpPassword">{translate key="plugins.generic.mailSettings.smtp.password"}</label>
 							<div class="ms-password-wrap">
 								<input type="password" id="smtpPassword" name="smtpPassword" value="" class="ms-input ms-input-mono" autocomplete="new-password"
-									placeholder="{if $hasPassword}{translate key="plugins.generic.mailSettings.smtp.passwordUnchanged"}{else}{translate key="plugins.generic.mailSettings.smtp.passwordEnter"}{/if}" />
+									placeholder="{if $hasPassword}{translate|escape key="plugins.generic.mailSettings.smtp.passwordUnchanged"}{else}{translate|escape key="plugins.generic.mailSettings.smtp.passwordEnter"}{/if}" />
 								<button type="button" id="togglePassword" class="ms-password-toggle">
 									{translate key="plugins.generic.mailSettings.smtp.showPassword"}
 								</button>
@@ -228,7 +252,7 @@
 
 						<div class="ms-form-group ms-form-group-spaced">
 							<label class="ms-label" for="envelopeSender">{translate key="plugins.generic.mailSettings.advanced.envelopeSender"}</label>
-							<input type="text" id="envelopeSender" name="envelopeSender" value="{$envelopeSender|escape}" class="ms-input ms-input-mono ms-input-medium" placeholder="noreply@example.com" />
+							<input type="text" id="envelopeSender" name="envelopeSender" value="{$envelopeSender|escape}" class="ms-input ms-input-mono ms-input-medium" placeholder="{translate|escape key="plugins.generic.mailSettings.advanced.envelopeSenderPlaceholder"}" />
 							<div class="ms-hint">{translate key="plugins.generic.mailSettings.advanced.envelopeSenderDesc"}</div>
 						</div>
 
@@ -296,7 +320,7 @@
 		<div class="ms-test-row">
 			<div class="ms-form-group">
 				<label class="ms-label" for="testEmailAddress">{translate key="plugins.generic.mailSettings.test.emailLabel"}</label>
-				<input type="email" id="testEmailAddress" class="ms-input ms-input-mono" placeholder="test@example.com" />
+				<input type="email" id="testEmailAddress" class="ms-input ms-input-mono" placeholder="{translate|escape key="plugins.generic.mailSettings.test.emailPlaceholder"}" />
 			</div>
 			<button type="button" id="sendTestEmail" class="ms-btn-test">
 				&#9993; {translate key="plugins.generic.mailSettings.test.send"}

@@ -270,30 +270,79 @@
 			var spinner = document.getElementById('saveSpinner');
 			if (spinner) spinner.style.display = '';
 
-			var xhr = new XMLHttpRequest();
-			xhr.open('POST', mailSettingsConfig.saveUrl, true);
+			postJson(mailSettingsConfig.saveUrl, formData, 30000, function(data, errorMessage) {
+				saveBtn.disabled = false;
+				if (spinner) spinner.style.display = 'none';
 
-			xhr.onreadystatechange = function() {
-				if (xhr.readyState === 4) {
-					saveBtn.disabled = false;
-					if (spinner) spinner.style.display = 'none';
-
-					try {
-						var data = JSON.parse(xhr.responseText);
-						showNotification(data.message, data.success);
-
-						// Update saved values so Custom SMTP restores fresh data
-						if (data.success && window._msUpdateSavedValues) {
-							window._msUpdateSavedValues();
-						}
-					} catch (e) {
-						showNotification(msg('parseError', 'Error: Could not parse server response.'), false);
-					}
+				if (errorMessage) {
+					showNotification(errorMessage, false);
+					return;
 				}
+
+				showNotification(data.message, data.success);
+
+				// Update saved values so Custom SMTP restores fresh data
+				if (data.success && window._msUpdateSavedValues) {
+					window._msUpdateSavedValues();
+				}
+			});
+		});
+	}
+
+	// =========================================================================
+	// AJAX HELPER
+	// =========================================================================
+
+	/**
+	 * POST a FormData payload and parse the JSON reply.
+	 *
+	 * onDone(data, errorMessage) is called EXACTLY ONCE whatever happens —
+	 * success, HTTP error page, non-JSON reply, network failure, timeout, or
+	 * an exception while sending — so callers can always restore their
+	 * buttons.
+	 */
+	function postJson(url, formData, timeoutMs, onDone) {
+		var finished = false;
+
+		function finish(data, errorMessage) {
+			if (finished) return;
+			finished = true;
+			onDone(data, errorMessage);
+		}
+
+		// Missing URL means the page markup and this script don't match — ask for a reload.
+		if (!url) {
+			finish(null, msg('pageOutdated', 'This page is out of date. Please reload it (Ctrl+F5) and try again.'));
+			return;
+		}
+
+		try {
+			var xhr = new XMLHttpRequest();
+			xhr.open('POST', url, true);
+			xhr.timeout = timeoutMs;
+
+			xhr.onload = function() {
+				var data;
+				try {
+					data = JSON.parse(xhr.responseText);
+				} catch (e) {
+					finish(null, msg('parseError', 'Error: Could not parse server response.'));
+					return;
+				}
+				finish(data, null);
 			};
+			xhr.onerror = function() {
+				finish(null, msg('networkError', 'Network error: the server could not be reached. Please try again.'));
+			};
+			xhr.ontimeout = function() {
+				finish(null, msg('timeoutError', 'The server did not respond in time. Please try again.'));
+			};
+			xhr.onabort = xhr.onerror;
 
 			xhr.send(formData);
-		});
+		} catch (e) {
+			finish(null, msg('networkError', 'Network error: the server could not be reached. Please try again.'));
+		}
 	}
 
 	// =========================================================================
@@ -308,8 +357,7 @@
 		if (!sendBtn || !emailInput || !resultsDiv) return;
 
 		// Preserve the localized button label so it can be restored after
-		// the request completes (previously a hardcoded English string
-		// permanently replaced the translation).
+		// the request completes.
 		var idleLabel = sendBtn.innerHTML;
 		var sendingLabel = msg('sending', 'Sending test email...');
 
@@ -339,28 +387,24 @@
 				formData.append('csrfToken', mailSettingsConfig.csrfToken);
 			}
 
-			var xhr = new XMLHttpRequest();
-			xhr.open('POST', mailSettingsConfig.testMailUrl, true);
+			// 60s: comfortably above the server-side SMTP timeout used for
+			// test mails (30s), so a slow/unreachable server produces a real
+			// error message from the server rather than a client timeout.
+			postJson(mailSettingsConfig.testMailUrl, formData, 60000, function(data, errorMessage) {
+				sendBtn.disabled = false;
+				sendBtn.innerHTML = idleLabel;
 
-			xhr.onreadystatechange = function() {
-				if (xhr.readyState === 4) {
-					sendBtn.disabled = false;
-					sendBtn.innerHTML = idleLabel;
-
-					try {
-						var data = JSON.parse(xhr.responseText);
-						displayTestResults(data, resultsDiv);
-					} catch (e) {
-						resultsDiv.innerHTML = '';
-						var errStep = document.createElement('div');
-						errStep.className = 'ms-test-step ms-test-step-error';
-						errStep.textContent = '❌ ' + msg('parseError', 'Error: Could not parse server response.');
-						resultsDiv.appendChild(errStep);
-					}
+				if (errorMessage) {
+					resultsDiv.innerHTML = '';
+					var errStep = document.createElement('div');
+					errStep.className = 'ms-test-step ms-test-step-error';
+					errStep.textContent = '❌ ' + errorMessage;
+					resultsDiv.appendChild(errStep);
+					return;
 				}
-			};
 
-			xhr.send(formData);
+				displayTestResults(data, resultsDiv);
+			});
 		});
 	}
 

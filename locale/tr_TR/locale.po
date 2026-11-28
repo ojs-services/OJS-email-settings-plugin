@@ -73,6 +73,9 @@ msgstr "SMTP Sunucu Ayarları"
 msgid "plugins.generic.mailSettings.smtp.server"
 msgstr "SMTP Sunucu"
 
+msgid "plugins.generic.mailSettings.smtp.serverPlaceholder"
+msgstr "smtp.example.com"
+
 msgid "plugins.generic.mailSettings.smtp.port"
 msgstr "SMTP Port"
 
@@ -94,6 +97,9 @@ msgstr "Kimlik Doğrulama"
 
 msgid "plugins.generic.mailSettings.smtp.username"
 msgstr "SMTP Kullanıcı Adı"
+
+msgid "plugins.generic.mailSettings.smtp.usernamePlaceholder"
+msgstr "kullanici@example.com"
 
 msgid "plugins.generic.mailSettings.smtp.password"
 msgstr "SMTP Şifresi"
@@ -119,6 +125,9 @@ msgstr "Gelişmiş Ayarlar"
 
 msgid "plugins.generic.mailSettings.advanced.envelopeSender"
 msgstr "Varsayılan Envelope Sender"
+
+msgid "plugins.generic.mailSettings.advanced.envelopeSenderPlaceholder"
+msgstr "noreply@example.com"
 
 msgid "plugins.generic.mailSettings.advanced.envelopeSenderDesc"
 msgstr "Teslim edilemeyen e-postalar için geri dönüş adresi. Genellikle SMTP kullanıcı adınızla aynıdır."
@@ -156,6 +165,9 @@ msgstr "Mail ayarlarınızın doğru çalıştığını doğrulamak için bir te
 
 msgid "plugins.generic.mailSettings.test.emailLabel"
 msgstr "Alıcı E-posta Adresi"
+
+msgid "plugins.generic.mailSettings.test.emailPlaceholder"
+msgstr "test@example.com"
 
 msgid "plugins.generic.mailSettings.test.send"
 msgstr "Test E-postası Gönder"
@@ -254,6 +266,27 @@ msgstr "Hata: Sunucu yanıtı çözümlenemedi."
 
 msgid "plugins.generic.mailSettings.error.accessLockout"
 msgstr "Kendi erişiminizi kaldıramazsınız: seçilen gruplardan en az biri üyesi olduğunuz bir grup olmalıdır."
+
+msgid "plugins.generic.mailSettings.error.passwordUndecryptable"
+msgstr "Kayıtlı SMTP şifresi artık okunamıyor. Lütfen aşağıya yeniden girip kaydedin."
+
+msgid "plugins.generic.mailSettings.error.network"
+msgstr "Ağ hatası: sunucuya ulaşılamadı. Lütfen tekrar deneyin."
+
+msgid "plugins.generic.mailSettings.error.timeout"
+msgstr "Sunucu zamanında yanıt vermedi. Lütfen tekrar deneyin."
+
+msgid "plugins.generic.mailSettings.error.pageOutdated"
+msgstr "Bu sayfa güncel değil. Lütfen sayfayı yenileyip (Ctrl+F5) tekrar deneyin."
+
+msgid "plugins.generic.mailSettings.error.secretKeyUnavailable"
+msgstr "SMTP şifresi sunucuda güvenli şekilde saklanamadı (gizli anahtar dosyasına erişilemiyor). OJS dosya dizininin yazılabilir olduğundan emin olup tekrar deneyin."
+
+msgid "plugins.generic.mailSettings.status.lastSuccess"
+msgstr "Son başarılı gönderim: {$time}"
+
+msgid "plugins.generic.mailSettings.status.lastError"
+msgstr "Son hata ({$time}): {$message}"
 
 msgid "plugins.generic.mailSettings.test.rateLimited"
 msgstr "Lütfen yeni bir test e-postası göndermeden önce {$seconds} saniye bekleyin."

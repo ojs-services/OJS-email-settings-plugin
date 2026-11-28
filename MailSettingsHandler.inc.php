@@ -103,6 +103,9 @@ class MailSettingsHandler extends Handler {
 				'hidePassword' => __('plugins.generic.mailSettings.smtp.hidePassword'),
 				'noteGmail' => __('plugins.generic.mailSettings.preset.gmail.note'),
 				'noteOffice365' => __('plugins.generic.mailSettings.preset.office365.note'),
+				'networkError' => __('plugins.generic.mailSettings.error.network'),
+				'timeoutError' => __('plugins.generic.mailSettings.error.timeout'),
+				'pageOutdated' => __('plugins.generic.mailSettings.error.pageOutdated'),
 			),
 		);
 
@@ -111,8 +114,8 @@ class MailSettingsHandler extends Handler {
 			'pageTitle' => __('plugins.generic.mailSettings.displayName'),
 			'pluginName' => $plugin->getName(),
 			'presets' => MailSettingsPlugin::getPresets(),
-			'pluginJsUrl' => $request->getBaseUrl() . '/' . $plugin->getPluginPath() . '/js/mailSettings.js',
-			'pluginCssUrl' => $request->getBaseUrl() . '/' . $plugin->getPluginPath() . '/css/mailSettings.css',
+			'pluginJsUrl' => $this->_assetUrl($request, $plugin, 'js/mailSettings.js'),
+			'pluginCssUrl' => $this->_assetUrl($request, $plugin, 'css/mailSettings.css'),
 			'mailSettingsConfigJson' => json_encode($jsConfig, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE),
 		));
 
@@ -135,9 +138,10 @@ class MailSettingsHandler extends Handler {
 		}
 		$templateMgr->assign('accessGroups', $accessGroups);
 
-		// Load mail statistics
+		// Load mail statistics + last success/failure status
 		$mailStats = $plugin->getMailStats($contextId);
 		$templateMgr->assign('mailStats', $mailStats);
+		$templateMgr->assign('mailStatus', $plugin->getMailStatus($contextId));
 
 		$templateMgr->display($plugin->getTemplateResource('settingsPage.tpl'));
 	}
@@ -150,8 +154,8 @@ class MailSettingsHandler extends Handler {
 	 * Save mail settings via AJAX
 	 */
 	public function save($args, $request) {
-		// CSRF protection
-		if (!$request->checkCSRF()) {
+		// State-changing operation: POST only, with a valid CSRF token
+		if (!$this->_isValidPost($request)) {
 			return $this->_jsonResponse(false, __('plugins.generic.mailSettings.error.csrf'));
 		}
 
@@ -272,7 +276,15 @@ class MailSettingsHandler extends Handler {
 			$settings['smtpPassword'] = $newPassword;
 		}
 
-		$plugin->saveSettings($contextId, $settings);
+		try {
+			$plugin->saveSettings($contextId, $settings);
+		} catch (\Throwable $e) {
+			// Most likely cause: the secret key file used to encrypt the SMTP
+			// password could not be created/read (see encryptPassword()).
+			error_log('MailSettings Plugin: failed to save settings: ' . $e->getMessage());
+			return $this->_jsonResponse(false, __('plugins.generic.mailSettings.error.secretKeyUnavailable'));
+		}
+
 		return $this->_jsonResponse(true, __('plugins.generic.mailSettings.settingsSaved'));
 	}
 
@@ -284,8 +296,8 @@ class MailSettingsHandler extends Handler {
 	 * Send test email via AJAX
 	 */
 	public function testMail($args, $request) {
-		// CSRF protection
-		if (!$request->checkCSRF()) {
+		// Sends an email: POST only, with a valid CSRF token
+		if (!$this->_isValidPost($request)) {
 			return $this->_jsonResponse(false, __('plugins.generic.mailSettings.error.csrf'));
 		}
 
@@ -397,6 +409,18 @@ class MailSettingsHandler extends Handler {
 		return substr($message, 0, 500);
 	}
 
+	/**
+	 * True for a POST request carrying this session's CSRF token (strict,
+	 * constant-time comparison; an empty token never matches).
+	 */
+	private function _isValidPost($request) {
+		if (!$request->isPost()) return false;
+		$session = $request->getSession();
+		$expected = $session ? (string) $session->getCSRFToken() : '';
+		$given = $request->getUserVar('csrfToken');
+		return $expected !== '' && is_string($given) && hash_equals($expected, $given);
+	}
+
 	// =========================================================================
 	// RESPONSE HELPERS
 	// =========================================================================
@@ -418,6 +442,23 @@ class MailSettingsHandler extends Handler {
 	// =========================================================================
 
 	/**
+	 * Public URL of a plugin asset with a cache-busting "?v=<mtime>" suffix.
+	 *
+	 * Web servers often send no Cache-Control for static files, so without a
+	 * changing URL a browser may keep a previous release's JS/CSS after an update.
+	 *
+	 * @param $request PKPRequest
+	 * @param $plugin MailSettingsPlugin
+	 * @param $relativePath string Path relative to the plugin directory
+	 * @return string
+	 */
+	private function _assetUrl($request, $plugin, $relativePath) {
+		$url = $request->getBaseUrl() . '/' . $plugin->getPluginPath() . '/' . $relativePath;
+		$mtime = @filemtime(Core::getBaseDir() . '/' . $plugin->getPluginPath() . '/' . $relativePath);
+		return $mtime ? $url . '?v=' . $mtime : $url;
+	}
+
+	/**
 	 * Assign current settings to template
 	 */
 	private function _assignCurrentSettings($templateMgr, $plugin, $contextId) {
@@ -435,6 +476,7 @@ class MailSettingsHandler extends Handler {
 			'dmarcDisplayName' => $plugin->getSetting($contextId, 'dmarcDisplayName') ?: '%n via %s',
 			'suppressCertCheck' => (bool)$plugin->getSetting($contextId, 'suppressCertCheck'),
 			'hasPassword' => !empty($plugin->getSetting($contextId, 'smtpPassword')),
+			'passwordNeedsReentry' => $plugin->passwordNeedsReentry($contextId),
 		));
 	}
 }
